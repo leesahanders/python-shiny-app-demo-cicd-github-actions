@@ -78,6 +78,29 @@ If you are on 2026.07.0 or newer with an Enhanced or Advanced license, you can d
 
 Add `id-token: write` to the job permissions, remove the `connect-api-key` input from both workflows, and authorize this repository under the content's **Source → Trusted Publishing** settings on Connect. See the [trusted publishing docs](https://docs.posit.co/connect/user/trusted-publishing/).
 
+## If your app has heavy dependencies
+
+The deploy action uploads the bundle, then makes a single request to the deployed content to confirm it starts. Connect cold-starts the process to answer that request. If Connect is still building the Python environment, that request fails and the workflow goes red even though the upload succeeded and the app will come up fine a minute later.
+
+Connect caches environments keyed on the dependency set, which you can see in the build log:
+
+```
+Creating environment: 6qnw6JqZoB_feUlNMg4PUA
+Committing environment 6qnw6JqZoB_...  to 6qnw6JqZoB_feUlNMg4PUA
+```
+
+So the slow build happens once per unique set of dependencies, not on every deploy. The failure mode is the **first deploy after a dependency change**, not heavy apps in general. This example installs about a dozen packages and builds in seconds. An app pulling scipy, torch or a geospatial stack can take minutes the first time.
+
+Options, roughly in order of preference:
+
+1. **Keep dependencies honest.** The single biggest win here was deleting a `requirements.txt` that pulled in `pyright`, `black`, `pytest` and `playwright` as *runtime* dependencies. Connect was installing the test tooling on every environment build. Declare test-only packages in a dev group so they never reach the bundle.
+2. **Deploy once by hand after a dependency change.** This warms the environment cache, and the following CI deploy reuses it.
+3. **Use a prebuilt image.** On off-host execution, `rsconnect-args: -I your-image` targets an image that already contains the packages, so there is no environment to build.
+4. **Have an administrator manage the environment.** `rsconnect-args: --disable-env-management-py` tells Connect not to install anything; the packages must already be present in the right Python environment on the server.
+5. **Skip verification.** `rsconnect-args: --no-verify` makes the workflow stop checking that the app started. Understand the cost before reaching for it: `--no-verify` also *activates the new bundle immediately instead of verifying it first*, so a broken app goes live and the pipeline still reports success. That removes the last gate in a pipeline whose whole purpose is gating.
+
+Raising a timeout does not help, and there is no input for it. The verification is one request that Connect answers with an error, not a client-side timeout waiting to be extended.
+
 ## Writing tests
 
 Shiny for Python's end-to-end testing uses Playwright. Scaffold a new test with:
