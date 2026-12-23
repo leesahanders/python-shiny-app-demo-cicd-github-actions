@@ -45,7 +45,12 @@ jobs:
             playwright-report/
           if-no-files-found: ignore
 
+      # Dependabot pull requests do not receive repository secrets: GitHub
+      # scopes them separately so a malicious dependency bump cannot read
+      # your Connect API key. Run the tests on those PRs, which is the point
+      # of them, but skip the deploy rather than failing on empty secrets.
       - name: Deploy to Posit Connect
+        if: github.actor != 'dependabot[bot]'
         uses: posit-dev/connect-actions/deploy@main
         with:
           connect-server: ${{ secrets.CONNECT_SERVER }}
