@@ -35,15 +35,16 @@ These actions update existing content; they will not create it. Deploy the app o
 
 ### 2. Configure the repository
 
-Add these under **Settings → Secrets and variables → Actions**:
+Add two repository secrets under **Settings → Secrets and variables → Actions → Secrets**:
 
-| Name | Kind | Value |
-|---|---|---|
-| `CONNECT_SERVER` | Variable | Your Connect URL, for example `https://connect.example.com` |
-| `CONTENT_GUID` | Variable | The content GUID from step 1 |
-| `CONNECT_API_KEY` | Secret | A Connect API key with at least publisher privileges |
+| Name | Value |
+|---|---|
+| `CONNECT_SERVER` | Your Connect URL, for example `https://connect.example.com` |
+| `CONNECT_API_KEY` | A Connect API key with at least publisher privileges |
 
-> Put the API key in **Secrets**, never in **Variables**, a workflow file, or this README. Secrets are masked in logs; variables are not.
+Then set `content-guid` directly in `.github/workflows/test-and-deploy.yaml`. The GUID is not a secret, since it appears in the content's URL on Connect, and keeping it in the workflow makes it obvious what this pipeline deploys to.
+
+> Never put the API key in a workflow file, a variable, or this README. Secrets are masked in logs; variables and committed files are not. If a key does end up committed, revoke it on Connect. Editing the file afterwards does not help, because it stays in git history and in every clone.
 
 ### 3. Dependencies
 

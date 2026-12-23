@@ -1,0 +1,17 @@
+version: 2
+updates:
+  # Keep the pinned action versions current. This repo went three major
+  # versions stale and onto a deprecated action before anyone noticed.
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Keep uv.lock current, which is what Connect deploys from.
+  - package-ecosystem: uv
+    directory: "/"
+    schedule:
+      interval: monthly
