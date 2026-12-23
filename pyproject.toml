@@ -1,13 +1,16 @@
 [project]
 name = "python-shiny-app-demo-cicd-github-actions"
 version = "0.1.0"
-description = "Add your description here"
+description = "A Shiny for Python app tested with Playwright and deployed to Posit Connect from GitHub Actions"
 readme = "README.md"
-requires-python = ">=3.12.11"
+requires-python = ">=3.12"
 dependencies = [
-    "altair>=5.4.1",
-    "anywidget>=0.9.13",
-    "pandas>=2.2.3",
     "shiny>=1.2.1",
-    "shinywidgets>=0.3.4",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.3",
+    "playwright>=1.48",
+    "pytest-playwright>=0.5.2",
 ]

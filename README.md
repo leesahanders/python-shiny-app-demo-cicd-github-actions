@@ -1,329 +1,147 @@
-# Using GitHub Actions to Test & Deploy to RStudio Connect
+# Testing and deploying a Shiny for Python app to Posit Connect with GitHub Actions
 
-RStudio Connect hosts a variety of data artifacts with different development 
-life cycles. Whenever you want to publish one of these data artifacts to RStudio 
-Connect, there are three paths you can follow:
+A worked example of programmatic deployment: GitHub Actions runs the app's Playwright tests, and only deploys to [Posit Connect](https://docs.posit.co/connect/) if they pass. Pull requests get a draft preview on Connect before anything reaches the live content.
 
- - Push-button deployment process within the RStudio IDE
- - Git-backed deployment within RStudio Connect
- - Programmatic deployment
+There is an [R version of this example](https://github.com/leesahanders/r-shiny-app-demo-cicd-github-actions) using Shiny for R and shinytest2.
 
-This repository is an example of the third deployment path using GitHub Actions as
-a CI/CD pipeline to test and deploy a Shiny application to RStudio Connect. 
+## The app
 
-If you want to learn more about it you can read: [https://solutions.rstudio.com/data-science-admin/deploy/ci-cd/github-actions/](https://solutions.rstudio.com/data-science-admin/deploy/ci-cd/github-actions/) and the [various supported actions here](https://github.com/rstudio/actions)
+`app.py` is a small [Shiny Express](https://shiny.posit.co/blog/posts/shiny-express/) app: a slider, and text that doubles its value. It is deliberately trivial, so the interesting part is the pipeline around it.
 
-## Usage
-
-### uv 
-
-In that example I created my uv venv with the below, after making sure that I was "cd'd" to the correct directory:
+Run it locally with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-# Check what python versions you have access to
-ls -1d /opt/python/*
-
-# Create the uv project, this example declares the python version to use explicitly. Make sure this matches a version you have access to.
-uv init --app --python 3.12.11
-
-# Create a virtual environment 
-uv venv
-
-# Initialize the venv 
-source .venv/bin/activate
-
-# Install needed packages
-uv pip install shiny
+uv run shiny run --reload app.py
 ```
 
-If using a specific version of a package make sure it is called out both in the python-versions file and the pyproject.toml file like this:
+## What the pipeline does
 
-```
-dependencies = [
-    "databricks-connect==14.3.3",
-]
-```
+`.github/workflows/test-and-deploy.yaml` runs on every push to `main` and every pull request:
 
-After changing anything be sure to run `uv sync`. 
+1. Installs uv and syncs the locked dependencies with `uv sync --locked`.
+2. Installs a Chromium browser for Playwright.
+3. Runs the test suite with `pytest`.
+4. Deploys to Connect with [`posit-dev/connect-actions`](https://github.com/posit-dev/connect-actions).
 
-Create a requirements.txt file (for playwright) with: `uv export --format requirements-txt`. 
+On a pull request, step 4 deploys a **draft** and comments the preview link on the PR, so you can click through the running app before merging. `.github/workflows/cleanup-previews.yaml` deletes those draft bundles when the PR closes.
 
-### venv
+The tests gate the deploy. That is the whole point of the example: if `pytest` fails, the deploy step never runs.
 
-Setup the `venv` environment:
+## Setup
+
+### 1. Deploy the content once by hand
+
+These actions update existing content; they will not create it. Deploy the app once with `uv run rsconnect deploy shiny .`, from the Positron or VS Code Publisher extension, then note the content GUID from its URL on Connect.
+
+### 2. Configure the repository
+
+Add these under **Settings → Secrets and variables → Actions**:
+
+| Name | Kind | Value |
+|---|---|---|
+| `CONNECT_SERVER` | Variable | Your Connect URL, for example `https://connect.example.com` |
+| `CONTENT_GUID` | Variable | The content GUID from step 1 |
+| `CONNECT_API_KEY` | Secret | A Connect API key with at least publisher privileges |
+
+> Put the API key in **Secrets**, never in **Variables**, a workflow file, or this README. Secrets are masked in logs; variables are not.
+
+### 3. Dependencies
+
+`pyproject.toml` declares the app's dependencies and `uv.lock` pins them. The Connect actions read `uv.lock` directly, so there is no `manifest.json` or `requirements.txt` to keep in sync.
+
+To add a package:
 
 ```bash
-python -m venv .venv
-. .venv/bin/activate
-# .venv\Scripts\activate # Windows
+uv add somepackage          # runtime dependency
+uv add --dev somepackage    # test-only dependency
 ```
 
-Upgrade pip and then install needed packages:
+Commit the updated `uv.lock`.
+
+## What your Connect version gets you
+
+These actions work against a broad range of Connect versions and adapt to what the server supports. Check yours under **Help → About**, or at `/__ping__` on the server.
+
+| Feature | Minimum Connect version | If your server is older |
+|---|---|---|
+| Deploy with an API key | broadly supported | — |
+| Draft PR previews | 2025.07.0 | Deploy fails fast; set `draft: false` to deploy directly |
+| Git provenance metadata (commit, author, branch, PR) | 2025.12.0 | Silently skipped, the deploy still succeeds |
+| Trusted Publishing (OIDC, no API key) | 2026.07.0, plus an Enhanced or Advanced license | Login fails with a clear error; use `connect-api-key` instead |
+
+This example uses an API key, because the Connect server it was built against is on 2026.06.1, one release short of Trusted Publishing. Draft previews and git metadata both work there, which are the two features you actually see in the pull request.
+
+### Switching to trusted publishing
+
+If you are on 2026.07.0 or newer with an Enhanced or Advanced license, you can drop the API key entirely. The job requests a short-lived OIDC token from GitHub, and Connect exchanges it for a credential scoped to this one content item.
+
+Add `id-token: write` to the job permissions, remove the `connect-api-key` input from both workflows, and authorize this repository under the content's **Source → Trusted Publishing** settings on Connect. See the [trusted publishing docs](https://docs.posit.co/connect/user/trusted-publishing/).
+
+## Writing tests
+
+Shiny for Python's end-to-end testing uses Playwright. Scaffold a new test with:
 
 ```bash
-pip install --upgrade pip
-python -m pip install --upgrade pip wheel setuptools rsconnect-python
-pip install -r requirements.txt
+uv run shiny add test
 ```
 
-Run the application:
+pytest looks for files starting with `test_`. The existing test drives the slider and asserts the rendered output:
 
-```bash
-shiny run --reload app.py
-```
-
-Or run the app with Python: 
-
-```bash
-python app.py
-```
-
-Leave a virtual environment with:
-
-```bash
-deactivate
-```
-
-## Run it 
-
-### The uv way
-
-Use [uv](https://github.com/astral-sh/uv). It will detect that this is a project and create the venv for us when we go to run the application. 
-
-Run the application:
-
-```bash
-uv run app.py
-```
-
-Stuck on the `loading...` screen? Try closing the session and re-running the above command. It seems like there can be a transient issue that happens when the environment setup and app run steps are run together. 
-
-### The pip way
-
-Run the application (after setting up the venv):
-
-```bash
-python app.py
-```
-
-## Deploy manually
-
-### rsconnect-python CLI
-
-```bash
-# With uv
-uv run rsconnect deploy shiny .
-
-# Without uv
-rsconnect deploy shiny .
-```
-
-### Git-backed
-
-Update the code, and then run:
-
-```bash
-# With uv
-uv export -o requirements.txt --no-hashes
-uv run rsconnect write-manifest shiny --overwrite .
-
-# Without uv
-pip freeze > requirements.txt 
-rsconnect write-manifest shiny --overwrite .
-```
-
-## Testing 
-
-Refer to the documentation: <https://shiny.posit.co/py/docs/end-to-end-testing.html#add-tests-an-existing-app> and <https://playwright.dev/python/docs/test-runners> 
-
-Install the requirements: 
-
-```bash
-pip install pytest pytest-playwright
-playwright install
-```
-
-Add tests with: 
-
-```bash
-shiny add test
-```
-
-pytest conventions for naming the test file are that it should start with `test_`. 
-
-For app.py and test_basic_app.py files in the same directory run: 
-
-```bash
-pytest
-```
-
-For example the test might be: 
-
-```{.python filename="test_app.py"}
+```python
 from playwright.sync_api import Page
-
 from shiny.playwright import controller
 from shiny.pytest import create_app_fixture
 from shiny.run import ShinyAppProc
 
-import pytest
-
-#app = create_app_fixture("..\app.py") # for Linux/Mac
-app = create_app_fixture("../app.py") # For Windows
+app = create_app_fixture("../app.py")
 
 def test_app(page: Page, app: ShinyAppProc):
     page.goto(app.url)
-    # Add test code here
     txt = controller.OutputText(page, "txt")
     slider = controller.InputSlider(page, "n")
     slider.set("55")
     txt.expect_value("n*2 is 110")
 ```
 
-For the app: 
-
-```{.python filename="app.py"}
-from shiny import render, ui
-from shiny.express import input
-
-ui.panel_title("Hello Shiny!")
-ui.input_slider("n", "N", 0, 100, 20)
-
-@render.text
-def txt():
-    return f"n*2 is {input.n() * 2}"
-```
-
-
-Or another example: 
-
-```{.python filename="test_app.py"}
-from app import filter_penguins
-
-def test_filter_penguins():
-    assert filter_penguins(["Adelie"]).shape[0] == 152
-    assert filter_penguins(["Gentoo"]).shape[0] == 124
-    assert filter_penguins(["Chinstrap"]).shape[0] == 68
-    assert filter_penguins(["Adelie", "Gentoo"]).shape[0] == 276
-    assert filter_penguins(["Adelie", "Gentoo", "Chinstrap"]).shape[0] == 344
-```
-
-For the app: 
-
-```{.python filename="app.py"}
-from palmerpenguins import load_penguins
-from shiny.express import input, render, ui
-
-penguins = load_penguins()
-
-ui.input_select(
-  "species", "Enter a species",
-  list(penguins.species.unique())
-)
-
-@render.data_frame
-def display_dat():
-    return filter_penguins(input.species())
-
-def filter_penguins(species):
-    return penguins[penguins.species.isin(species)]
-```
-
-## Updates to CI/CD github action 
-
-If you wanted to add an error:
-
-```
-echo "::error file=app.js,line=1::This is a test, ignore"
-```
-
-For other parameters that can be changed with the runtime refer to the Connect API: <https://docs.posit.co/connect/api/#patch-/v1/content/-guid-> 
-
-## Updates
-
-Create the requirements file:
+Run them locally:
 
 ```bash
-python -m pip freeze > requirements.txt
+uv sync
+uv run playwright install chromium
+uv run pytest
 ```
+
+See the [end-to-end testing docs](https://shiny.posit.co/py/docs/end-to-end-testing.html).
+
+## Finding a content GUID
+
+The GUID is in the content's URL on Connect, and in the `.posit/publish/deployments/*.toml` file the Publisher extension writes. To look it up from the API, keep the key in an environment variable rather than typing it into a script:
 
 ```bash
-rsconnect write-manifest shiny .
+export CONNECT_API_KEY=...        # not committed, not echoed
+export CONNECT_SERVER=https://connect.example.com
+
+curl --silent --show-error --fail \
+  -H "Authorization: Key ${CONNECT_API_KEY}" \
+  "${CONNECT_SERVER}/__api__/v1/content?name=python-shiny-app-demo-cicd-github-actions" \
+  | jq -r '.[0].guid'
 ```
 
-If you are running into deploy issues where there are breaking packages you can edit the requirements file explicitly: 
+## Using a Package Manager repository
 
-```bash
-# requirements.txt generated by rsconnect-python on 2022-09-21 14:59:58.865441
-streamlit==1.11.0
+To resolve packages from [Posit Package Manager](https://docs.posit.co/rspm/) instead of PyPI, point uv at it:
+
+```toml
+[[tool.uv.index]]
+url = "https://packagemanager.posit.co/pypi/latest/simple"
+default = true
 ```
 
-To use a Package Manager repository with a specific project defined by a `requirements.txt` file, add `-i [repositoryURL]` to the top of your file, for example:
-
-```bash
--i https://packagemanager.posit.co/pypi/latest/simple
-pandas
-scipy
-```
-
-How to configure a pypi repository globally (using pip.conf): 
-<https://docs.posit.co/resources/install-python/#optional-configure-a-pypi-repository>
-
-## Getting the GUID 
-
-```
-          CONTENT_NAME="python-shiny-app-demo-cicd-github-actions"
-          API_KEY="T0BIFNvRyz9jCtiezw0QU4WMkP1KRTHk"
-          CONNECT_SERVER="https://pub.current.posit.team/"
-          echo ${{ secrets.CONNECT_SERVER }}/_api__/v1/content?name=${CONTENT_NAME}
-          # this works
-          curl --silent --show-error -L --max-redirs 0 --fail \
-            -X GET \
-            -H "Authorization: Key ${API_KEY}" \
-            "https://pub.current.posit.team/__api__/v1/content"
-          # this works
-          curl --silent --show-error -L --max-redirs 0 --fail \
-            -X GET \
-            -H "Authorization: Key ${API_KEY}" \
-            "${CONNECT_SERVER}__api__/v1/content"
-          # this works
-          curl --silent --show-error -L --max-redirs 0 --fail \
-            -X GET \
-            -H "Authorization: Key ${API_KEY}" \
-            "${CONNECT_SERVER}__api__/v1/content?name=${CONTENT_NAME}"
-          echo "Content GUID: $CONTENT_GUID"
-          echo  "${{ secrets.CONNECT_SERVER }}
-          DATA='{"title": "Python CICD with pytest and Playwright using Github actions"}'
-          curl --silent --show-error -L --max-redirs 0 --fail \
-            -X PATCH \
-            -H "Authorization: Key ${{ secrets.CONNECT_API_KEY }}" \
-            --data-raw "${DATA}" \
-            "${{ secrets.CONNECT_SERVER }}/__api__/v1/content/${CONTENT_GUID}"
-```
-
-## Troubleshooting
-
-### Issues with Python not being on path
-
-Set it manually to an installed Python version with: 
-
-```bash
-alias python="/opt/python/3.9.17/bin/python"
-```
-
-Set it in your .bashrc on mac or linux so that it is set for your profile every time you log in (typically this is located in the root directory of your home folder): 
-
-```bash
-# add this to your .bashrc
-export PATH=/opt/python/3.11.9/bin:$PATH
-```
-
-Check for the available python versions (if typically installed): 
-
-```bash
-ls -ld /opt/python/*
-```
+For configuring pip globally instead, see [Configure a PyPI repository](https://docs.posit.co/resources/install-python/#optional-configure-a-pypi-repository).
 
 ## Resources
 
-[Posit Connect User Guide: Shiny for Python](https://docs.posit.co/connect/user/shiny-python/)
+- [Posit Connect user guide: Shiny for Python](https://docs.posit.co/connect/user/shiny-python/)
+- [posit-dev/connect-actions](https://github.com/posit-dev/connect-actions)
+- [Shiny for Python end-to-end testing](https://shiny.posit.co/py/docs/end-to-end-testing.html)
+- [uv documentation](https://docs.astral.sh/uv/)
